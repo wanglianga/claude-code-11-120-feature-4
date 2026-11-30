@@ -19,6 +19,7 @@ export interface WorkbenchStatus {
 export function useWorkbench() {
   const historyRef = useRef<ProjectHistory | null>(null);
   const engineRef = useRef<AudioEngine | null>(null);
+  const [engine, setEngine] = useState<AudioEngine | null>(null);
   const [project, setProject] = useState<Project | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [status, setStatus] = useState<WorkbenchStatus>({
@@ -60,6 +61,7 @@ export function useWorkbench() {
           setStatus({ playing: false, paused: false, currentTick: 0, activeSourceIds: [], adopted: true });
         },
       });
+      setEngine(engineRef.current);
       setProject(initial);
       setLoaded(true);
     })();
@@ -177,8 +179,8 @@ export function useWorkbench() {
   const canRedo = historyRef.current?.canRedo ?? false;
 
   const memo = useMemo(
-    () => ({ project, loaded, status, draftNotice, canUndo, canRedo, apply, undo, redo, play, pause, stop, seek, loadSample, resetAll }),
-    [project, loaded, status, draftNotice, canUndo, canRedo, apply, undo, redo, play, pause, stop, seek, loadSample, resetAll],
+    () => ({ project, loaded, status, draftNotice, canUndo, canRedo, engine, apply, undo, redo, play, pause, stop, seek, loadSample, resetAll }),
+    [project, loaded, status, draftNotice, canUndo, canRedo, engine, apply, undo, redo, play, pause, stop, seek, loadSample, resetAll],
   );
   return memo;
 }

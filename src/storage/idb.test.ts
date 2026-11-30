@@ -41,4 +41,20 @@ describe('IndexedDB 持久化', () => {
     expect(afterWidths).toEqual(beforeWidths);
     expect(afterOrder).toEqual(beforeOrder);
   });
+
+  it('录制轮次快照独立存取：原录制刷新后仍可查看', async () => {
+    const { RecordingTake } = await import('../model/recording');
+    const take = new RecordingTake(120, { nowMs: 1 });
+    take.press('k1', 60, 70);
+    take.release('k1', 280);
+    take.finish(2);
+    await storage.saveTakes([take.toJSON()]);
+    const loaded = await storage.loadTakes();
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].bpm).toBe(120);
+    expect(loaded[0].notes[0].rawStart).toBe(70);
+    expect(loaded[0].notes[0].rawEnd).toBe(280);
+    await storage.reset();
+    expect(await storage.loadTakes()).toEqual([]);
+  });
 });

@@ -9,9 +9,10 @@
  */
 
 import { buildSegments, secondsToTick, tickToSeconds } from '../model/tempo';
+import type { TempoSegment } from '../model/tempo';
 import { midiToFrequency } from '../model/pitches';
 import { collectSoundedItems } from '../model/project';
-import { BAR_TICKS } from '../model/constants';
+import { BAR_TICKS, TICKS_PER_BEAT } from '../model/constants';
 import type { Project, SoundedItem } from '../model/types';
 
 export interface ActiveVoice {
@@ -48,6 +49,8 @@ export class AudioEngine {
   private endTick = 0;
   /** 待采用稿标记：当前序列对应的工程版本 */
   private adopted = true;
+  /** 会话类型：工程播放 vs 录制试听（试听结束不触发草稿转正） */
+  private kind: 'project' | 'preview' = 'project';
 
   constructor(cb: EngineCallbacks = {}) {
     this.cb = cb;
@@ -82,6 +85,12 @@ export class AudioEngine {
     this.items = project.tracks.flatMap((t) => collectSoundedItems(t)).sort((a, b) => a.start - b.start);
     this.endTick = project.barCount * BAR_TICKS;
     this.adopted = true;
+    this.kind = 'project';
+  }
+
+  /** 当前是否为录制试听会话（试听结束不得推进正式稿/草稿状态） */
+  get isPreviewSession(): boolean {
+    return this.kind === 'preview';
   }
 
   /** 标记工程在播放中被修改：新稿待下一次启动采用 */
@@ -144,10 +153,52 @@ export class AudioEngine {
     }
     const segs = buildSegments(project.tempos);
     const startTick = fromTick ?? (this.state.status === 'paused' ? this.state.pausedTick : 0);
+    this.scheduleItems(this.items, startTick, segs, project.barCount * BAR_TICKS);
+  }
+
+  /**
+   * 试听任意发声序列（原演奏/量化预览）。
+   * 使用固定 BPM 的单段速度解释（录制期间速度固定，不读工程速度标记），
+   * 与工程播放会话隔离：结束回调不触发草稿转正。
+   */
+  playItems(items: SoundedItem[], bpm: number, originTick = 0): void {
+    const ctx = this.ensureCtx();
+    if (ctx.state === 'suspended') void ctx.resume();
+    this.stopAllVoices();
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.rafId = null;
+    const segs: TempoSegment[] = [{ startTick: 0, bpm }];
+    this.items = [...items].sort((a, b) => a.start - b.start);
+    this.kind = 'preview';
+    // 试听序列不是工程稿：强制下次工程 play 重建，避免暂停后恢复误重播试听条目
+    this.adopted = false;
+    const endTick = this.items.reduce((mx, i) => Math.max(mx, i.start + i.duration), originTick);
+    this.endTick = Math.max(endTick, originTick + TICKS_PER_BEAT);
+    this.scheduleItems(this.items, originTick, segs, this.endTick);
+  }
+
+  /**
+   * 按键即时反馈：立刻发声固定时长，不进入工程播放序列、不动播放状态。
+   * 用于屏幕键盘/电脑键盘按下时的可听反馈。
+   */
+  playNoteNow(midi: number, durationSec = 0.18): void {
+    const ctx = this.ensureCtx();
+    if (ctx.state === 'suspended') void ctx.resume();
+    this.startVoice(
+      { sourceId: `live-${midi}`, memberIds: [], start: 0, duration: 0, pitches: [midi], trackId: 'live' },
+      ctx.currentTime + 0.01,
+      durationSec,
+    );
+  }
+
+  /** 调度核心：按速度分段把条目排到 AudioContext 时间轴并启动推进循环 */
+  private scheduleItems(items: SoundedItem[], startTick: number, segs: TempoSegment[], endTick: number): void {
+    const ctx = this.ctx!;
     const originCtx = ctx.currentTime + 0.03;
     this.state = { status: 'playing', originTick: startTick, originCtxTime: originCtx, pausedTick: startTick };
+    this.endTick = endTick;
 
-    for (const item of this.items) {
+    for (const item of items) {
       const itemEnd = item.start + item.duration;
       if (itemEnd <= startTick) continue;
       const soundStartTick = Math.max(item.start, startTick);
@@ -167,8 +218,10 @@ export class AudioEngine {
       const active = this.voices.filter((v) => v.stopAt > this.ctx!.currentTime).map((v) => v.item.sourceId);
       this.cb.onTick?.(cur, [...new Set(active)]);
       if (cur >= this.endTick) {
+        const wasPreview = this.kind === 'preview';
         this.stopInternal();
-        this.cb.onEnded?.();
+        // 试听自然结束不触发工程 onEnded（不得推进正式稿/草稿状态）
+        if (!wasPreview) this.cb.onEnded?.();
         return;
       }
       this.rafId = requestAnimationFrame(tick);
@@ -224,6 +277,9 @@ export class AudioEngine {
     if (this.rafId !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.rafId);
     this.rafId = null;
     this.state = { status: 'idle', originTick: 0, originCtxTime: 0, pausedTick: 0 };
+    // 会话结束：下次工程 play 从 idle 重建序列，复位会话标记避免误判待采用稿
+    this.kind = 'project';
+    this.adopted = true;
   }
 
   dispose(): void {

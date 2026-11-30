@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AudioEngine } from './AudioEngine';
 import { BAR_TICKS, TICKS_PER_BEAT } from '../model/constants';
 import { collectSoundedItems } from '../model/project';
@@ -161,6 +161,62 @@ describe('音频引擎调度', () => {
     expect(slowBeat).toBeCloseTo(0.6, 5);
     expect(fastBeat).toBeCloseTo(0.375, 5);
     expect(fastBeat).toBeLessThan(slowBeat);
+    engine.dispose();
+  });
+
+  it('playItems 用固定 BPM 单段速度调度试听序列，并标记为预览会话', () => {
+    const engine = new AudioEngine();
+    const items = [
+      { sourceId: 'a', memberIds: ['a'], start: 0, duration: 240, pitches: [60], trackId: 'preview' as const },
+      { sourceId: 'b', memberIds: ['b'], start: 480, duration: 120, pitches: [64], trackId: 'preview' as const },
+    ];
+    engine.playItems(items, 120);
+    expect(engine.isPreviewSession).toBe(true);
+    const ctx = (engine as unknown as { ctx: FakeAudioContext }).ctx;
+    // 两个单音各一个振荡器
+    const previewOsc = ctx.oscillators.slice(-2);
+    // 120 BPM：240 刻 = 0.25s，第二条起点 480 刻 = 0.5s
+    const firstStart = previewOsc[0].startedAt[0];
+    expect(previewOsc[1].startedAt[0] - firstStart).toBeCloseTo(0.5, 5);
+    // stop 含 0.02s 释放尾音（与工程播放同一调度核心）
+    expect(previewOsc[0].stoppedAt[0] - previewOsc[0].startedAt[0]).toBeCloseTo(0.27, 5);
+    engine.dispose();
+  });
+
+  it('试听自然结束不触发工程 onEnded；下次工程播放重建为工程会话', () => {
+    const rafHolder: { cb: (() => void) | null } = { cb: null };
+    (globalThis as unknown as { requestAnimationFrame: (cb: () => void) => number }).requestAnimationFrame = (cb) => {
+      rafHolder.cb = cb;
+      return 1;
+    };
+    const onEnded = vi.fn();
+    const engine = new AudioEngine({ onEnded });
+    engine.playItems(
+      [{ sourceId: 'a', memberIds: ['a'], start: 0, duration: 120, pitches: [60], trackId: 'preview' as const }],
+      120,
+    );
+    const ctx = (engine as unknown as { ctx: FakeAudioContext }).ctx;
+    // 试听 endTick 至少为一拍 480 刻（0.5s）；把时钟拨到结束之后再跑一帧
+    ctx.currentTime = 20;
+    rafHolder.cb?.();
+    expect(onEnded).not.toHaveBeenCalled();
+    expect(engine.isIdle).toBe(true);
+
+    const p = buildSampleProject();
+    engine.play(p);
+    expect(engine.isPreviewSession).toBe(false);
+    expect(engine.usesAdoptedProject).toBe(true);
+    expect(engine.scheduledCount).toBe(p.tracks.flatMap((t) => collectSoundedItems(t)).length);
+    engine.dispose();
+  });
+
+  it('playNoteNow 即时发声但不改变播放状态', () => {
+    const engine = new AudioEngine();
+    expect(engine.isIdle).toBe(true);
+    engine.playNoteNow(60);
+    const ctx = (engine as unknown as { ctx: FakeAudioContext }).ctx;
+    expect(ctx.oscillators.length).toBe(1);
+    expect(engine.isIdle).toBe(true);
     engine.dispose();
   });
 });

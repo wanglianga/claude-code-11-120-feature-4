@@ -1,12 +1,14 @@
 /** IndexedDB 持久化：工程正式稿与待采用稿分键存放 */
 
 import type { Project } from '../model/types';
+import type { TakeSnapshot } from '../model/recording';
 
 const DB_NAME = 'score-workbench-db';
 const DB_VERSION = 1;
 const STORE = 'kv';
 const PROJECT_KEY = 'project:current';
 const DRAFT_KEY = 'project:draft';
+const TAKES_KEY = 'recording:takes';
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -74,5 +76,13 @@ export const storage = {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     }).finally(() => db.close());
+  },
+  /** 录制轮次快照（原录制保持可查看；刷新后仍能整轮撤销） */
+  async saveTakes(takes: TakeSnapshot[]): Promise<void> {
+    await put(TAKES_KEY, takes);
+  },
+  async loadTakes(): Promise<TakeSnapshot[]> {
+    const v = await get<TakeSnapshot[]>(TAKES_KEY);
+    return Array.isArray(v) ? v : [];
   },
 };

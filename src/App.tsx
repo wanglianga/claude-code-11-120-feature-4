@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { EditorPanel } from './components/EditorPanel';
 import { EventList } from './components/EventList';
+import { KeyboardPanel } from './components/KeyboardPanel';
 import { ScoreView } from './components/ScoreView';
 import { Toolbar } from './components/Toolbar';
 import { layoutProject } from './model/layout';
+import { useRecording } from './state/useRecording';
 import { useWorkbench } from './state/useWorkbench';
 
 export default function App() {
@@ -26,6 +28,13 @@ export default function App() {
   }, [toast]);
 
   const layoutInfo = useMemo(() => (wb.project ? layoutProject(wb.project) : null), [wb.project]);
+
+  const rec = useRecording({
+    engine: wb.engine,
+    project: wb.project,
+    applyProject: wb.apply,
+    onToast: setToast,
+  });
 
   if (!wb.loaded || !wb.project) {
     return <div className="loading">正在从 IndexedDB 载入工程…</div>;
@@ -75,7 +84,13 @@ export default function App() {
             <button type="button" onClick={wb.loadSample}>
               载入虚构谱例
             </button>
-            <button type="button" onClick={() => void wb.resetAll()}>
+            <button
+              type="button"
+              onClick={() => {
+                void wb.resetAll();
+                rec.resetTakes();
+              }}
+            >
               清空并重置
             </button>
           </div>
@@ -91,6 +106,8 @@ export default function App() {
           <EventList project={wb.project} selectedTrackId={selectedTrackId} onApply={wb.apply} onToast={setToast} />
         </aside>
       </main>
+
+      <KeyboardPanel rec={rec} />
 
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>

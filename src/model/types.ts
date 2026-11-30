@@ -16,6 +16,8 @@ export interface NoteEvent {
   tieRole?: 'head' | 'middle' | 'tail' | 'solo';
   /** 组来源事件 id（拆分前的原始长音） */
   originEventId?: string;
+  /** 录制来源轮次 id（键盘演奏确认写入的事件） */
+  takeId?: string;
 }
 
 /** 显式休止事件 */
@@ -43,6 +45,8 @@ export interface Track {
   name: string;
   color: string;
   events: ScoreEvent[];
+  /** 由哪一轮录制生成（手动创建的声部无此字段） */
+  takeId?: string;
 }
 
 export type LayoutMode = 'proportional' | 'local';
